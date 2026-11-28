@@ -71,3 +71,16 @@ Do it in **test mode** first; repeat in live mode when you launch.
 The game lets players type the code from the email, so signing in works on the device they're playing on even if they read email on another one. Supabase → Authentication → Emails → Templates:
 - **Magic Link:** add `<p>Or type this code in the game: <b>{{ .Token }}</b></p>`
 - **Change Email Address:** add the same line (used by "Save my progress").
+
+## 9. Scale (28 Nov) — flat cost however many people play
+1. **SQL Editor:** run `supabase/migrations/20261128190000_scale.sql`. Safe to run twice; takes effect at once.
+   - The crowd is kept as running tallies (each saved run adds itself); `day_pool` reads them. Same numbers as before; at 50,000 runs a call went from ~785 KB / ~0.8 s to ~30 KB / ~3 ms in testing.
+   - Usage events become daily totals (`event_daily`) + one row per player per day (`user_day`); only rare events keep a raw row; raw rows older than 30 days are removed.
+   - `daily_metrics`: `visitors` is now `players_active` (players with an account that day), `scored_players` is now `scored_runs`.
+2. **Optional:** redeploy `submit-run` from `server/submit-run.bundle.ts` (it reads the new tally format for the score histogram; scores are the same either way).
+3. **Cloudflare cache (static files, free):**
+   - SSL/TLS → Overview → encryption mode **Full** (not Flexible, not Full strict).
+   - DNS → the four `@` A records and the `www` CNAME → switch the grey cloud to **orange (Proxied)**.
+   - Caching → Cache Rules → Create rule "Sounds": *URI Path starts with* `/assets/` → **Eligible for cache**, Edge TTL **1 month**, Browser TTL **1 week**. (If a sound file is ever replaced, Caching → Configuration → Purge Everything.)
+   - The page itself (index.html) isn't cached by Cloudflare by default, so updates still go live straight away.
+   - Optional: Cloudflare → Web Analytics → add beatrarity.com to count visitors who only look (they no longer get an account).

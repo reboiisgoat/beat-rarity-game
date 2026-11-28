@@ -677,7 +677,9 @@ function scoreWithPool(pz, pool, beat) {
   for (const k of Object.keys(realPool)) delete realPool[k];
   const real = realOf(pz);
   real.n = pool.n || 0; real.counts = Object.assign({}, pool.counts || {});
-  realWeights(pz).push(...(pool.weights || []).map(Number));
+  const ws = realWeights(pz);
+  if (Array.isArray(pool.wh)) for (const [w, c] of pool.wh) for (let i = 0; i < (+c || 0); i++) ws.push(+w);
+  else ws.push(...(pool.weights || []).map(Number));
   const res = scoreRun(pz, beat);
   return { total: Math.round(res.total * 10) / 10, tier: res.tier };
 }
