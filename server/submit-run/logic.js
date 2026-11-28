@@ -23,8 +23,9 @@ export function cleanBeat(pz, beat) {
       if (!Number.isInteger(step) || step < 0 || step > 15 || !Number.isInteger(row) || row < 0 || row >= rows || (shown && !shown.has(row))) throw new Error(`${L.id}: bad note`);
       const key = step + ":" + row; if (seen.has(key)) throw new Error(`${L.id}: duplicate note`); seen.add(key);
       perStep[step] = (perStep[step] || 0) + 1;
-      if (L.mono && perStep[step] > 1) throw new Error(`${L.id}: two notes on one step`);
-      if (L.stack && perStep[step] > L.stack) throw new Error(`${L.id}: chord too big`);
+      // the game lets the melody stack chords (up to CONFIG.CHORD_MAX on a step); 808 and the Drop stay one note per step
+      const maxOnStep = L.stack || (L.id === "mel" ? CONFIG.CHORD_MAX : L.mono ? 1 : Infinity);
+      if (perStep[step] > maxOnStep) throw new Error(maxOnStep === 1 ? `${L.id}: two notes on one step` : `${L.id}: chord too big`);
       const c = { step, row };
       if (L.id === "drums" && row === 2 && n.roll != null) { if (![1, 2, 3, 4].includes(n.roll)) throw new Error("bad roll"); if (n.roll > 1) c.roll = n.roll; }
       if (L.id === "bass" && n.glide === true) c.glide = true;

@@ -3953,13 +3953,16 @@ async function netFlushOutbox() {
   for (const r of box) {
     if (r.day < TODAY - 1) continue;                                      // too late to count
     try {
-      const { data, error } = await NET.sb.functions.invoke("submit-run", { body: r });
+      const { data, error } = await NET.sb.functions.invoke("submit-run", { body: { day: r.day, game: r.game, beat: r.beat } });
       if (error) {
         const st = error.context && error.context.status;
         let detail = ""; try { detail = error.context && error.context.json ? JSON.stringify(await error.context.json()) : ""; } catch (e2) {}
         netErr("save run", `${st || ""} ${error.message} ${detail}`.trim());
-        if (!st || st >= 500 || st === 404 || st === 401) keep.push(r);   // not deployed / sign-in trouble / server error: try again later
-        continue;                                                          // other 4xx: the server rejected this run; don't retry
+        // not deployed / sign-in trouble / server error: try again later. A rejected run is also retried a few times
+        // (a server fix can make it valid), until the day closes.
+        if (!st || st >= 500 || st === 404 || st === 401) keep.push(r);
+        else if (st !== 409 && (r.tries || 0) < 5) keep.push(Object.assign({}, r, { tries: (r.tries || 0) + 1 }));
+        continue;
       }
       if (data && data.league) { const L = store.get(LEAGUE_KEY) || {}; if (data.league.moved) L.last = { moved: data.league.moved, rank: data.league.last_rank }; L.tier = data.league.tier; L.week = data.league.week; store.set(LEAGUE_KEY, L); }
       const k = r.game === "mode" ? modeKey(r.day) : cardKey(r.day), c = store.get(k);
@@ -4110,7 +4113,7 @@ Object.assign(ACT, {
       `audio ${ctx ? ctx.state + " t=" + ctx.currentTime.toFixed(1) : "not started"} session=${navigator.audioSession ? navigator.audioSession.type : "n/a"} playing=${Engine.running} samples=${Object.keys(SMP).length}`,
       `account ${NET.user ? NET.user.id + (NET.user.is_anonymous ? " (no email)" : " (email)") : "none"} online=${NET.online} club=${isClub()} outbox=${(store.get(OUTBOX_KEY) || []).length}`,
       ...NET.errs.slice(-8).map(x => `net ${x.at} ${x.where}: ${x.msg}`), ...errs.map(x => `error ${x.at} ${x.msg} ${x.stack}`)].join("\n");
-    copyText(txt, "").then(() => toast("Copied — paste it to Claude."));
+    copyText(txt, "").then(() => toast("Copied — send it to us and we'll look into it."));
   },
   async gExport() {
     const [p, r, m] = await Promise.all([NET.sb.from("profiles").select("*").eq("id", NET.user.id).maybeSingle(), NET.sb.from("runs").select("day, game, beat, total, tier, created_at"), NET.sb.from("memberships").select("status, plan, current_period_end").maybeSingle()]);

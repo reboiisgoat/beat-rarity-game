@@ -635,4 +635,4 @@ function schedulerAdvance(state, now, lookahead, stepDur, emit) {
 
 const dayPuzzle = d => variant(puzzleForDay(d), "normal", null, packForDay(d));
 const modePuzzle = d => variant(puzzleForDay(d + 4), modeForDay(d), pickForDay(d), packForDay(d + 5));
-export { CONFIG, LANES, CHORDS, lanesOf, dayNumber, dayPuzzle, modePuzzle, scoreRun, realPool, realOf, realWeights };
+export { CONFIG, LANES, CHORDS, lanesOf, dayNumber, dayPuzzle, modePuzzle, scoreRun, realPool, realOf, realWeights, crowdBeats };
