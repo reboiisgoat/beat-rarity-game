@@ -2444,7 +2444,7 @@ const vTop = () => `<header class="top"><button class="brand" data-act="logo" ar
 
 function vStart() {
   const card = S.day === TODAY ? store.get(cardKey(TODAY)) : null, streak = streakNow(), pz = S.pz;
-  let anonOnline = false; try { anonOnline = NET.online && NET.user && NET.user.is_anonymous; } catch (e) {}
+  let anonOnline = false; try { anonOnline = NET.ready && (!NET.user || NET.user.is_anonymous); } catch (e) {}
   const signIn = anonOnline
     ? `<div class="signin-top"><button class="textbtn" data-act="gSignInOpen">Sign in</button></div>` : "";
   return `${signIn}${TESTER ? `<button class="btn testerbtn" data-act="tester">Tester · ${S.day === TODAY ? "browse every day" : `viewing No. ${pad3(S.day)} (${dLabel(S.day)})`} →</button>` : ""}${scene()}
@@ -3075,6 +3075,7 @@ let lastTouch = 0;
 // background updates (network, timers) use this: wait until the player isn't mid-tap, then redraw
 function softRender() { const wait = 450 - (Date.now() - lastTouch); if (wait > 0) return setTimeout(softRender, wait); render(); }
 function render() {
+  try { if (NET.ready && !NET.online && ["league", "club"].includes(S.screen)) ensureUser(); } catch (e) {}
   const v = { start: vStart, archive: vArchive, round: vRound, reveal: vReveal, crowdmap: vCrowdMap, tester: vTester, judge: vJudge, stats: vStats, league: vLeague, club: vClub }[S.screen]();
   app.innerHTML = vTop() + `<main class="screen">${v}</main>`;
   syncPlay(); window.scrollTo(0, 0); Radio.sync();
@@ -3557,7 +3558,7 @@ function vClub() {
   : `<div class="g-prices"><button class="g-price" data-act="${TESTER ? "gJoin" : "gBuy"}" data-p="month"><b>${CLUB_PRICE.month}</b><span>cancel any time</span></button>
      <button class="g-price best" data-act="${TESTER ? "gJoin" : "gBuy"}" data-p="year"><em>${CLUB_PRICE.yearNote}</em><b>${CLUB_PRICE.year}</b><span>best value</span></button></div>
     ${TESTER ? `<p class="fine">Tester build: tapping a price turns on a demo membership. No payment.</p>`
-      : !NET.online ? `<p class="fine">You're offline — connect to join.</p>`
+      : !NET.online ? `<p class="fine">${NET.ready ? "Connecting…" : "You're offline — connect to join."}</p>`
       : NET.user.is_anonymous ? `<p class="fine">First, add your email so your membership is safe if you change phone. No password — we email you a link.</p>
           <div class="g-row"><input id="gemail" type="email" placeholder="you@email.com" autocomplete="email"><button class="btn" data-act="gLink">Save my progress</button></div><div class="g-row"><button class="textbtn" data-act="gSignInOpen">Already have an account or Crate Club? Sign in</button></div><span class="fine" id="gacct"></span>`
       : `<p class="fine">Secure checkout by Stripe, which handles VAT. Prices include VAT where it applies. <span id="gbuymsg"></span></p>`}
@@ -3733,6 +3734,7 @@ Object.assign(ACT, {
   gClub(el, e) { e && e.preventDefault(); stop(); track("club_view"); S.clubFrom = S.screen; S.screen = "club"; render(); },
   async gBuy(el) {
     const say = t => { let m = document.getElementById("gbuymsg"); if (!m) { m = document.createElement("p"); m.className = "fine"; m.id = "gbuymsg"; el.closest(".g-prices").after(m); } m.textContent = t; };
+    if (!NET.online && NET.ready) { say("Connecting…"); await ensureUser(true, true); }
     if (!NET.online) return say("You're offline — check your connection and reload.");
     say("Opening checkout…");
     try { const { data } = await NET.sb.auth.getUser(); if (data && data.user) NET.user = data.user; } catch (e) {}   // the email may have been confirmed on another device
@@ -3808,7 +3810,8 @@ function closeSheetG() { const d = document.getElementById("gsheet"); if (d) d.r
    ============================================================ */
 const SB_URL = "https://zktvbvlmxlgkxbdjrovd.supabase.co", SB_KEY = "sb_publishable_4ErMJYJlm4U3kC9_J1HrQg_lywwHUxX";
 const OUTBOX_KEY = "beatrarity:v2:outbox";
-const NET = { sb: null, user: null, online: false, league: undefined, queue: [], profile: null, errs: [] };
+const NET = { sb: null, user: null, online: false, ready: false, league: undefined, queue: [], profile: null, errs: [] };
+// ready = connected to Supabase; online = connected AND has an account. The account is only made when it is first needed.
 function netErr(where, err) {
   let msg = err && (err.message || err.error_description || err.msg || err.code);
   if (!msg) { try { msg = typeof err === "string" ? err : JSON.stringify(err); } catch (e) { msg = String(err); } }
@@ -3860,25 +3863,55 @@ async function netInit() {
   try {
     if (!(await sbLoaded())) { netErr("connect", "couldn't load the Supabase library (blocked or offline)"); return; }
     NET.sb = window.supabase.createClient(SB_URL, SB_KEY, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, storageKey: "beatrarity-auth" } });
-    let { data: { session } } = await NET.sb.auth.getSession();
-    if (!session) { const r = await NET.sb.auth.signInAnonymously({ options: { captchaToken: await captchaToken() } }); if (r.error) throw r.error; session = r.data.session; }
-    NET.user = session.user; NET.online = true;
-    NET.sb.auth.onAuthStateChange((ev, s) => { if (s && s.user) { const changed = !NET.user || NET.user.id !== s.user.id; NET.user = s.user; if (changed) netAfterSignIn(); } });
-    await Promise.all([netPools(), netProfile(), netFlushOutbox(), netMembership()]);
+    const { data: { session } } = await NET.sb.auth.getSession();
+    NET.ready = true;
+    NET.sb.auth.onAuthStateChange((ev, s) => {
+      if (!s || !s.user || NET.creating) return;
+      const changed = !NET.user || NET.user.id !== s.user.id; NET.user = s.user; NET.online = true;
+      if (changed) netAfterSignIn();
+    });
+    if (session) { NET.user = session.user; NET.online = true; await netStartUser(); }
+    else {
+      await netPools();                                   // the crowd needs no account
+      if ((store.get(OUTBOX_KEY) || []).length || new URLSearchParams(location.search).get("club") === "thanks") await ensureUser();
+    }
     netCheckoutReturn();
-    await netLeague();
     setInterval(netFlushEvents, 15000);
     document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") netFlushEvents(); });
     if (["start", "stats", "league"].includes(S.screen)) softRender();
   } catch (e) { NET.online = false; netErr("connect", e); }
 }
+async function netStartUser() {
+  await Promise.all([netPools(), netProfile(), netFlushOutbox(), netMembership()]);
+  await netLeague(); netFlushEvents();
+}
+/* Lookers never get an account (they don't count towards Supabase's monthly users and never see the human check).
+   The anonymous account is made the first time something needs it: a finished run, Leagues, Crate Club, saving progress. */
+let ensuring = null, ensureFailed = 0;
+function ensureUser(force, quiet) {     // quiet: don't redraw (the caller is mid-way through showing a message)
+  if (NET.online && NET.user) return Promise.resolve(NET.user);
+  if (!NET.ready || !NET.sb) return Promise.resolve(null);
+  if (!force && Date.now() - ensureFailed < 10 * 60 * 1000) return Promise.resolve(null);   // skipped / failed recently: don't nag
+  return ensuring = ensuring || (async () => {
+    NET.creating = true;
+    try {
+      const r = await NET.sb.auth.signInAnonymously({ options: { captchaToken: await captchaToken() } });
+      if (r.error) throw r.error;
+      NET.user = r.data.session.user; NET.online = true;
+      await netStartUser(); if (!quiet) softRender(); return NET.user;
+    } catch (e) { ensureFailed = Date.now(); netErr("account", e); return null; }
+    finally { NET.creating = false; ensuring = null; }
+  })();
+}
 /* the real crowd: replace the local guess with every scored run so far today */
 function applyPool(pz, pool) {
   const real = realOf(pz); real.n = pool.n || 0; real.counts = Object.assign({}, pool.counts || {}); real.wv = {};
-  realWeights(pz).push(...(pool.weights || []).map(Number));
+  const ws = realWeights(pz);
+  if (Array.isArray(pool.wh)) for (const [w, c] of pool.wh) for (let i = 0; i < Math.min(+c || 0, 200000); i++) ws.push(+w);   // tallies: [score, how many]
+  else ws.push(...(pool.weights || []).map(Number));                                                                            // older server: every score
 }
 async function netPools() {
-  if (!NET.online) return;
+  if (!NET.ready) return;
   const [d, m] = await Promise.all(["day", "mode"].map(g => NET.sb.rpc("day_pool", { p_day: TODAY, p_game: g })));
   if (d.error) netErr("crowd", d.error);
   if (!d.error && d.data) applyPool(dayPuzzle(TODAY), d.data);
@@ -3915,7 +3948,7 @@ function netSubmit(day, game, beat) {
   netFlushOutbox();
 }
 async function netFlushOutbox() {
-  if (!NET.online) return;
+  if (!NET.online) { if (NET.ready && (store.get(OUTBOX_KEY) || []).length) ensureUser().then(u => u && netFlushOutbox()); return; }
   const box = store.get(OUTBOX_KEY) || [], keep = [];
   for (const r of box) {
     if (r.day < TODAY - 1) continue;                                      // too late to count
@@ -4006,6 +4039,10 @@ async function netAfterSignIn() {
   await netLeague(); if (["start", "stats", "league", "archive"].includes(S.screen)) softRender();
 }
 function vAccount() {
+  if (NET.ready && !NET.online) return `<p class="sechead">Account</p>
+  <div class="g-acct"><p class="fine">Your streak and crates are saved on this device. Save them to your email to play on any device — no password.</p>
+    <div class="g-row"><input id="gemail" type="email" placeholder="you@email.com" autocomplete="email"><button class="btn go" data-act="gLink">Save my progress</button></div>
+    <div class="g-row"><button class="textbtn" data-act="gSignInOpen">Already saved on another device? Sign in</button></div><span class="fine" id="gacct"></span></div>`;
   if (!NET.online) return `<p class="sechead">Account</p><p class="fine">Offline — your progress is saved on this device and syncs when you're back online.</p>${NET.errs.length ? `<details class="g-diag"><summary>Why?</summary><ul>${NET.errs.slice(-4).map(x => `<li><b>${esc(x.where)}</b> ${esc(x.msg)}</li>`).join("")}</ul><button class="textbtn" data-act="gDiag">Copy details</button></details>` : ""}`;
   const anon = NET.user.is_anonymous, h = NET.profile && NET.profile.handle;
   return `<p class="sechead">Account</p>
@@ -4032,6 +4069,7 @@ Object.assign(ACT, {
   async gLink() {
     const email = (document.getElementById("gemail") || {}).value || "", say = t => { const m = document.getElementById("gacct"); if (m) m.textContent = t; };
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return say("That email doesn't look right.");
+    if (!NET.online) { say("Connecting…"); if (!(await ensureUser(true, true))) return say("Couldn't connect — check your connection and try again."); }
     const { error } = await NET.sb.auth.updateUser({ email }, { emailRedirectTo: location.origin + location.pathname });
     if (error && /already/i.test(error.message)) return ACT.gSignIn();   // it's their existing account: send a sign-in link instead
     if (error) return say("Couldn't send the link — try again.");
@@ -4121,7 +4159,7 @@ function legalHtml(id) {
 }
 Object.assign(ACT, { gSignInOpen(el, e) {
   e && e.preventDefault();
-  if (!NET.online) return gSheet(`<h3>Sign in</h3><p class="fine">You're offline right now — connect to the internet and try again.</p>`);
+  if (!NET.ready) return gSheet(`<h3>Sign in</h3><p class="fine">You're offline right now — connect to the internet and try again.</p>`);
   gSheet(`<h3>Sign in</h3>
     <p class="fine">Played before, or joined Crate Club? Type the email you saved your progress with and we'll email you a sign-in code. No password.</p>
     <div class="g-row"><input id="gemail" type="email" placeholder="you@email.com" autocomplete="email" enterkeyhint="send"><button class="btn go" data-act="gSignIn">Send code</button></div>
