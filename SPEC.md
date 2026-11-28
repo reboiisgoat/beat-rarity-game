@@ -38,8 +38,8 @@ Weigh-in on your lane grids (tier colour + weight per note, crowd glow behind em
 - Archive: last 30 days, with your daily crate, practice or mode crate per day (view & play).
 
 ## Accounts, crowd and leagues (Supabase)
-- Anonymous account on first visit; optional email link (no password) to keep progress across devices. Offline or blocked: the game plays from the seed crowd and queues runs/events (outbox) until back online.
-- Real crowd: `day_pool` (faded seed + real first runs). Scored runs go through the `submit-run` Edge Function, which validates the beat and re-scores it with the same core; one scored run per player per day per game; a day closes 15 min after UTC midnight.
+- Anonymous account made on first need (finished run, Leagues, Crate Club, save progress) — lookers never get one; optional email link (no password) to keep progress across devices. Offline or blocked: the game plays from the seed crowd and queues runs/events (outbox) until back online.
+- Real crowd: `day_pool` (faded seed + real first runs), read from running tallies (`pool_runs`, `pool_counts`, `pool_weights`) that each saved run adds itself to. Scored runs go through the `submit-run` Edge Function, which validates the beat and re-scores it with the same core; one scored run per player per day per game; a day closes 15 min after UTC midnight.
 - Weekly league: up to 30 players per group, points = crate weights of scored runs, promotion / drop zones, Bronze → upward. Random league names (`dusty.kick123`), renameable, checked by a word filter in the game and in the database.
 - Streak + freezes (2, Club 3) sync to the profile. Stats sheet, reminders, WAV / MIDI / stems export (stems + MIDI are Club), 15 s clips.
 - Data rights: download my data, delete my data (`delete-account`; blocked while a Club subscription is active). Privacy / Terms / Refunds drafts in-game.
